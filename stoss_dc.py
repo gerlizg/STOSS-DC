@@ -278,17 +278,54 @@ def relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par, previous
 
     # Direct process; it vanishes at zero splitting.
     splitting = g_eff * par["mu_B"] * np.abs(local_field)                 # (N_or, 1), K
-    direct = np.zeros_like(splitting)
-    nonzero = splitting > 0
-    de = splitting[nonzero]
     if par["direct_law"] == "thesis":
-        direct[nonzero] = par["A"] * de ** par["p"] / np.tanh(de / (2 * temperature))
+        direct = direct_rate(splitting, temperature, par["A"], par["p"])
     elif par["direct_law"] == "v1":
-        direct[nonzero] = par["A"] * de ** 2 / np.tanh(de / temperature)
+        direct = direct_rate(splitting, temperature, par["A"], 2, coth_factor=1.0)
     else:
         raise ValueError("direct_law must be 'thesis' or 'v1'")
 
+    # With A_hf set, the molecules with a nuclear spin (161Dy, 163Dy) have
+    # their own direct process: electron and nuclear spin together have an
+    # integer angular momentum, so the doublet is no longer a Kramers doublet
+    # and the direct process goes as B^2 T (p_hf = 3) instead of B^4 T (p = 5).
+    if par.get("A_hf") is not None:
+        if par["qtm_mode"] != "split" or par["H_QTM"] != "hyperfine":
+            raise ValueError("A_hf needs qtm_mode = 'split' and H_QTM = 'hyperfine'")
+        nuclear = np.arange(h_res.shape[1]) > 0                           # (N_res,), resonance 0 is I = 0
+        direct_hf = direct_rate(splitting, temperature, par["A_hf"], par["p_hf"])
+        direct = np.where(nuclear[None, :], direct_hf, direct)            # (N_or, N_res)
+
     return raman + qtm + direct
+
+
+def direct_rate(splitting, temperature, a, p, coth_factor=0.5):
+    """Return the direct-process rate A dE^p coth(coth_factor dE / T).
+
+    Parameters
+    ----------
+    splitting : ndarray
+        Zeeman splitting dE, K.
+    temperature : float
+        Temperature, K.
+    a : float
+        Prefactor, s^-1 K^-p.
+    p : float
+        Exponent of dE (thesis law: p = 5 for a Kramers doublet, B^4 T at low
+        field; p = 3 for a non-Kramers one, B^2 T).
+    coth_factor : float
+        0.5 for the thesis law coth(dE / 2T); 1 for the v1.0 law coth(dE / T).
+
+    Returns
+    -------
+    ndarray, same shape as ``splitting``
+        Rate, s^-1 (zero where dE = 0).
+    """
+    rate = np.zeros_like(splitting)
+    nonzero = splitting > 0
+    de = splitting[nonzero]
+    rate[nonzero] = a * de ** p / np.tanh(coth_factor * de / temperature)
+    return rate
 
 
 def flip_probabilities(rate, splitting, temperature, time_step):

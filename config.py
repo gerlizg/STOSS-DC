@@ -117,6 +117,11 @@ def physical_parameters():
                                        # "v1": A dE^2 coth(dE/T), the form of the MATLAB v1.0 code
         "p": 5,                        # 5 for a Kramers doublet (Dy3+), 3 for a non-Kramers doublet
         "A": 2.4e-7,                   # prefactor, s^-1 K^-p (provisional, see NEWS.md)
+        "A_hf": None,                  # None: the same direct process for every molecule. A number:
+                                       # prefactor (s^-1 K^-p_hf) for the molecules with a nuclear spin
+                                       # (161Dy, 163Dy), whose electron + nuclear spin is not a Kramers
+                                       # system; needs H_QTM = "hyperfine" and qtm_mode = "split"
+        "p_hf": 3,                     # exponent for those molecules (3: B^2 T at low field)
 
         # Mean field of the neighbours
         "b_int": 0.25,                 # field shift for a fully magnetised sample, T
