@@ -128,15 +128,46 @@ def sweep_segment(start, end, cfg):
 # ---------------------------------------------------------------------------
 # Physics
 # ---------------------------------------------------------------------------
-def relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par):
+def lorentzian_average(x_start, x_end, b_2):
+    """Return the average of 1 / (1 + B_2 x^2) as x goes linearly from x_start to x_end.
+
+    The average is (atan(s x_end) - atan(s x_start)) / (s (x_end - x_start))
+    with s = sqrt(B_2), so a resonance narrower than one field step still
+    gives the right tunnelling probability for the crossing.
+
+    Parameters
+    ----------
+    x_start, x_end : ndarray (broadcastable)
+        Distance to the resonance at the start and at the end of the step, T.
+    b_2 : float
+        Width parameter of the Lorentzian, T^-2.
+
+    Returns
+    -------
+    ndarray
+        Average value (between 0 and 1).
+    """
+    s = np.sqrt(b_2)
+    dx = x_end - x_start
+    moving = np.abs(dx) > 1e-12
+    safe_dx = np.where(moving, dx, 1.0)
+    swept = (np.arctan(s * x_end) - np.arctan(s * x_start)) / (s * safe_dx)
+    return np.where(moving, swept, 1 / (1 + b_2 * x_end ** 2))
+
+
+def relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par, previous_field=None):
     """Return the relaxation rate 1/tau = Raman + QTM + direct of each population.
+
+    The tunnelling term is averaged over the step, while the local field goes
+    linearly from ``previous_field`` to ``local_field``; the Raman and direct
+    terms are evaluated at ``local_field``.
 
     Parameters
     ----------
     temperature : float
         Temperature, K.
     local_field : ndarray, shape (N_or, 1)
-        Local field of each orientation, T.
+        Local field of each orientation at the end of the step, T.
     g_eff : ndarray, shape (N_or, 1)
         Effective g factor of each orientation.
     h_res, w_res : ndarray, shape (1, N_res)
@@ -145,6 +176,8 @@ def relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par):
         (qtm_mode = "sum").
     par : dict
         Physical parameters.
+    previous_field : ndarray, shape (N_or, 1), or None
+        Local field at the start of the step, T (None: same as local_field).
 
     Returns
     -------
@@ -152,15 +185,18 @@ def relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par):
         Relaxation rate, s^-1 (N_pop = N_res for "split", 1 for "sum").
     """
     raman = par["C"] * temperature ** par["n"]                            # scalar
+    if previous_field is None:
+        previous_field = local_field
 
     # Field that brings the doublet through a tunnelling resonance.
     if par["qtm_field"] == "local":
-        b_qtm = local_field                                               # (N_or, 1)
+        scale = 1.0
     elif par["qtm_field"] == "axial":
-        b_qtm = local_field * g_eff / par["g_z"]                          # field component along the easy axis
+        scale = g_eff / par["g_z"]                                        # field component along the easy axis
     else:
         raise ValueError("qtm_field must be 'local' or 'axial'")
-    lorentz = 1 / par["tau_QTM"] / (1 + par["B_2"] * (b_qtm - h_res) ** 2)    # (N_or, N_res)
+    lorentz = lorentzian_average(previous_field * scale - h_res, local_field * scale - h_res,
+                                 par["B_2"]) / par["tau_QTM"]             # (N_or, N_res)
     if par["qtm_mode"] == "split":
         qtm = lorentz                                                     # each population has its own resonance
     elif par["qtm_mode"] == "sum":
@@ -283,9 +319,12 @@ def simulate(temperature, field, time_steps, starting_fraction_up, cfg, par, rng
         else:
             raise ValueError("mean_field must be 'orientation' or 'sample'")
         local_field = applied - par["b_int"] * shift                           # (N_or, 1)
+        # Local field at the start of the step: previous applied field, same shift.
+        start_field = (field[step - 1] if step > 0 else applied) - par["b_int"] * shift
 
         splitting = g_eff * par["mu_B"] * np.abs(local_field)                  # (N_or, 1), K
-        rate = relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par)
+        rate = relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par,
+                               start_field if par["qtm_step_average"] else None)
         p_lower, p_upper = flip_probabilities(rate, splitting, temperature, dt)
 
         # Up is the lower state when B_loc >= 0 (same convention as v1.0).

@@ -35,7 +35,7 @@ def v1_settings():
                maximum_field=5.0, hold_time=500 * 0.01 / 35e-4, starting_fraction_up=0.5)
     par.update(C=2.9e-8, n=3.3, tau_QTM=100.0, B_2=500.0, H_QTM=[0.0], w_QTM=[1.0],
                direct_law="v1", A=2e-4, b_int=0.25, mean_field="orientation",
-               qtm_mode="sum", qtm_field="local",
+               qtm_mode="sum", qtm_field="local", qtm_step_average=False,
                project_moments=False)
     return cfg, par
 

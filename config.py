@@ -101,6 +101,8 @@ def physical_parameters():
         "qtm_mode": "sum",             # "sum": every molecule feels all the Lorentzians (Hu et al. 2023)
                                        # "split": molecules are split by resonance (nuclear spin state);
                                        #          each one tunnels only at its own resonance
+        "qtm_step_average": True,      # True: average the tunnelling rate over each step while the field sweeps
+                                       # (needed for resonances narrower than a field step); False: v1.0
         "qtm_field": "local",          # "local": resonance condition on B_loc (v1.0)
                                        # "axial": on the component along the easy axis, B_loc * g_eff / g_z
 
