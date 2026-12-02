@@ -12,6 +12,12 @@ each population; the number of flips per step is drawn from a binomial
 distribution, which is statistically identical to flipping every spin
 separately and much faster.
 
+With description = "bulk" the simulation keeps only the fraction of up spins
+of each population and replaces the random draws by their average,
+s_k = s_(k-1) (1 - p_leave) + (1 - s_(k-1)) p_enter, which is the limit of
+the stochastic description for N -> infinity (as the bulk option of DAISY).
+The result has no noise and does not depend on the number of molecules.
+
 Units: temperatures and energies in kelvin (E/k_B), fields in tesla, times in
 seconds, hyperfine constants in MHz. Shapes are written as (N_or,) for one
 value per orientation, (N_res,) per resonance, (N_or, N_res) per population
@@ -324,7 +330,7 @@ def flip_probabilities(rate, splitting, temperature, time_step):
 # Simulation
 # ---------------------------------------------------------------------------
 def simulate(temperature, field, time_steps, starting_fraction_up, cfg, par, rng):
-    """Run the stochastic simulation for one temperature.
+    """Run the simulation (stochastic or bulk) for one temperature.
 
     Spin "up" is the state favoured by a positive local field. The local field
     of each orientation is B_loc = B - b_int * m, where m is the reduced
@@ -343,11 +349,11 @@ def simulate(temperature, field, time_steps, starting_fraction_up, cfg, par, rng
     starting_fraction_up : float
         Fraction of molecules up at the start, between 0 and 1.
     cfg : dict
-        Run settings (number_of_molecules, orientations).
+        Run settings (description, number_of_molecules, orientations).
     par : dict
         Physical parameters.
     rng : numpy.random.Generator
-        Random number generator.
+        Random number generator (not used by the bulk description).
 
     Returns
     -------
@@ -362,8 +368,11 @@ def simulate(temperature, field, time_steps, starting_fraction_up, cfg, par, rng
         w_pop = w_res / w_res.sum()                                           # one population per resonance
     g_eff, h_res, w_res = g_or[:, None], h_res[None, :], w_res[None, :]       # (N_or,1), (1,N_res), (1,N_res)
 
+    description = cfg.get("description", "stochastic")
+    if description not in ("stochastic", "bulk"):
+        raise ValueError("description must be 'stochastic' or 'bulk'")
     # Every population has the same number of molecules; the weights enter
-    # through the averages below.
+    # through the averages below. The bulk description needs no number.
     n_per = int(round(cfg["number_of_molecules"] / (len(g_or) * len(w_pop)))) + 1
 
     # Contribution of each population to the measured magnetisation.
@@ -373,11 +382,15 @@ def simulate(temperature, field, time_steps, starting_fraction_up, cfg, par, rng
     readout = readout / readout.sum()
     per_orientation = readout / readout.sum(axis=1, keepdims=True)            # weights within an orientation
 
-    n_up = np.full(readout.shape, int(round(starting_fraction_up * n_per)))  # (N_or, N_pop)
+    if description == "bulk":
+        fraction_up = np.full(readout.shape, float(starting_fraction_up))      # (N_or, N_pop)
+    else:
+        n_up = np.full(readout.shape, int(round(starting_fraction_up * n_per)))  # (N_or, N_pop)
+        fraction_up = n_up / n_per
     magnetisation = np.empty(len(field))                                      # (N_t,)
 
     for step, (applied, dt) in enumerate(zip(field, time_steps)):
-        m_pop = (2 * n_up - n_per) / n_per                                     # (N_or, N_pop)
+        m_pop = 2 * fraction_up - 1                                            # (N_or, N_pop)
         if par["mean_field"] == "orientation":
             shift = (per_orientation * m_pop).sum(axis=1, keepdims=True)       # (N_or, 1)
         elif par["mean_field"] == "sample":
@@ -398,9 +411,14 @@ def simulate(temperature, field, time_steps, starting_fraction_up, cfg, par, rng
         p_up_to_down = np.where(up_is_lower, p_upper, p_lower)                 # (N_or, N_pop)
         p_down_to_up = np.where(up_is_lower, p_lower, p_upper)
 
-        n_up = (n_up - rng.binomial(n_up, p_up_to_down)
-                + rng.binomial(n_per - n_up, p_down_to_up))
-        magnetisation[step] = (readout * (2 * n_up - n_per)).sum() / n_per
+        if description == "bulk":
+            # Molecules that stayed up plus molecules that arrived from down.
+            fraction_up = fraction_up * (1 - p_up_to_down) + (1 - fraction_up) * p_down_to_up
+        else:
+            n_up = (n_up - rng.binomial(n_up, p_up_to_down)
+                    + rng.binomial(n_per - n_up, p_down_to_up))
+            fraction_up = n_up / n_per
+        magnetisation[step] = (readout * (2 * fraction_up - 1)).sum()
 
     return magnetisation
 

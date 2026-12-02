@@ -31,7 +31,10 @@ def user_configurations():
         # ----------------------------------------------------------------
         # Sample
         # ----------------------------------------------------------------
+        "description": "stochastic",   # "stochastic": random flips of number_of_molecules spins
+                                       # "bulk": fractions of up spins, no noise (N -> infinity)
         "number_of_molecules": 2e7,    # total number of molecules, shared among the orientations
+                                       # (not used by the bulk description)
         "orientations": "powder248",   # "powder248": 248 orientations of data/ (weights and g_eff), v1.0
                                        # "bazant_oh": 21 directions of Bazant and Oh (1986), as in DAISY
                                        # "fibonacci": fibonacci_points directions of a Fibonacci lattice
