@@ -4,15 +4,18 @@ magnetisation decays) of a powder of two-state molecular nanomagnets.
 
 Each molecule is a two-state spin (up/down along its easy axis). At every time
 step each spin flips with a probability set by its relaxation rate and by the
-Boltzmann factor of its Zeeman splitting. All molecules of one orientation feel
+Boltzmann factor of its Zeeman splitting. The molecules are grouped into
+populations: one per orientation of the powder and, optionally, one per
+tunnelling resonance (nuclear spin state). All molecules of a population feel
 the same local field, so the simulation only needs the number of up spins of
-each orientation; the number of flips per step is drawn from a binomial
+each population; the number of flips per step is drawn from a binomial
 distribution, which is statistically identical to flipping every spin
 separately and much faster.
 
 Units: temperatures and energies in kelvin (E/k_B), fields in tesla, times in
-seconds. Shapes are written as (N_or,) for one value per orientation and
-(N_t,) for one value per time step.
+seconds, hyperfine constants in MHz. Shapes are written as (N_or,) for one
+value per orientation, (N_res,) per resonance, (N_or, N_res) per population
+and (N_t,) per time step.
 """
 
 from pathlib import Path
@@ -20,6 +23,7 @@ from pathlib import Path
 import numpy as np
 
 DATA_FOLDER = Path(__file__).resolve().parent / "data"
+MHZ_TO_K = 4.799243e-5          # h * 1 MHz / k_B, K
 
 
 # ---------------------------------------------------------------------------
@@ -59,86 +63,114 @@ def load_orientations(cfg, par):
     return total_gap / 2, weights / weights.sum()
 
 
-def field_sweep(cfg):
-    """Return the applied field at each time step of a hysteresis loop.
+def tunnelling_resonances(par):
+    """Return the fields and weights of the tunnelling resonances.
 
-    The field is held at +B_max for ``hold_steps`` steps, swept down to
-    -B_max and back up to +B_max in steps of ``field_step``.
+    With ``H_QTM = "hyperfine"`` the resonances are those of a Kramers
+    doublet coupled to the nuclear spin I = 5/2 of 161Dy and 163Dy. A molecule
+    in nuclear state m_I tunnels when g_z mu_B B + A_hf m_I = 0, so each
+    isotope gives six resonances at B = -A_hf m_I / (g_z mu_B), each with
+    weight abundance / 6. The isotopes without nuclear spin give one resonance
+    at zero field. Otherwise the fields and weights are taken from
+    ``H_QTM`` and ``w_QTM``.
 
     Parameters
     ----------
-    cfg : dict
-        Run settings (uses ``maximum_field``, ``field_step``, ``hold_steps``).
+    par : dict
+        Physical parameters (H_QTM, w_QTM, hyperfine, g_z, mu_B).
 
     Returns
     -------
-    field : ndarray, shape (N_t,)
-        Applied field at each step, T.
-    first_loop_step : int
-        Index of the first step after the hold (start of the loop).
+    fields : ndarray, shape (N_res,)
+        Resonance fields, T.
+    weights : ndarray, shape (N_res,)
+        Weight of each resonance.
     """
-    b_max, step = cfg["maximum_field"], cfg["field_step"]
-    n_half = int(round(2 * b_max / step))                                 # steps per branch
-    hold = np.full(cfg["hold_steps"], b_max)
-    down = b_max - step * np.arange(1, n_half + 1)                        # B_max - step ... -B_max
-    up = -b_max + step * np.arange(1, n_half + 1)                         # -B_max + step ... B_max
-    field = np.round(np.concatenate([hold, down, up]), 10)                # (N_t,)
-    return field, cfg["hold_steps"]
+    if par["H_QTM"] != "hyperfine":
+        return np.asarray(par["H_QTM"], dtype=float), np.asarray(par["w_QTM"], dtype=float)
+
+    fields, weights = [0.0], [1.0 - sum(ab for _, ab in par["hyperfine"].values())]
+    for a_mhz, abundance in par["hyperfine"].values():
+        for m_i in (-2.5, -1.5, -0.5, 0.5, 1.5, 2.5):
+            fields.append(-a_mhz * MHZ_TO_K * m_i / (par["g_z"] * par["mu_B"]))
+            weights.append(abundance / 6)
+    return np.array(fields), np.array(weights)
+
+
+def sweep_segment(start, end, cfg):
+    """Return the fields of a linear sweep from ``start`` to ``end``.
+
+    Steps are ``fine_field_step`` for |B| < ``fine_field_window`` (where the
+    tunnelling resonances are) and ``field_step`` elsewhere.
+
+    Parameters
+    ----------
+    start, end : float
+        First and last field of the sweep, T (``start`` is not included).
+    cfg : dict
+        Run settings (field_step, fine_field_step, fine_field_window).
+
+    Returns
+    -------
+    ndarray, shape (N_steps,)
+        Field at the end of each step, T.
+    """
+    window, coarse, fine = cfg["fine_field_window"], cfg["field_step"], cfg["fine_field_step"]
+    direction = np.sign(end - start)
+    fields, b = [], start
+    while direction * (end - b) > 1e-12:
+        step = fine if abs(b) < window - 1e-12 or abs(b + direction * coarse) < window - 1e-12 else coarse
+        b = b + direction * min(step, abs(end - b))
+        fields.append(round(b, 10))
+    return np.array(fields)
 
 
 # ---------------------------------------------------------------------------
 # Physics
 # ---------------------------------------------------------------------------
-def zeeman_splitting(g_eff, local_field, par):
-    """Return the Zeeman splitting dE = g_eff mu_B |B_loc| in kelvin.
-
-    Parameters
-    ----------
-    g_eff : ndarray, shape (N_or,)
-        Effective g factor of each orientation.
-    local_field : ndarray, shape (N_or,)
-        Local field felt by each orientation, T.
-    par : dict
-        Physical parameters (uses ``mu_B``).
-
-    Returns
-    -------
-    ndarray, shape (N_or,)
-        Splitting, K.
-    """
-    return g_eff * par["mu_B"] * np.abs(local_field)
-
-
-def relaxation_rate(temperature, local_field, splitting, par):
-    """Return the relaxation rate 1/tau = Raman + QTM + direct.
+def relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par):
+    """Return the relaxation rate 1/tau = Raman + QTM + direct of each population.
 
     Parameters
     ----------
     temperature : float
         Temperature, K.
-    local_field : ndarray, shape (N_or,)
-        Local field, T.
-    splitting : ndarray, shape (N_or,)
-        Zeeman splitting dE, K.
+    local_field : ndarray, shape (N_or, 1)
+        Local field of each orientation, T.
+    g_eff : ndarray, shape (N_or, 1)
+        Effective g factor of each orientation.
+    h_res, w_res : ndarray, shape (1, N_res)
+        Resonance fields (T) and weights of the populations (qtm_mode =
+        "split"), or of all the resonances felt by every molecule
+        (qtm_mode = "sum").
     par : dict
-        Physical parameters (C, n, tau_QTM, B_2, H_QTM, w_QTM, direct_law,
-        p, A).
+        Physical parameters.
 
     Returns
     -------
-    ndarray, shape (N_or,)
-        Relaxation rate, s^-1.
+    ndarray, shape (N_or, N_pop)
+        Relaxation rate, s^-1 (N_pop = N_res for "split", 1 for "sum").
     """
     raman = par["C"] * temperature ** par["n"]                            # scalar
 
-    # Sum of Lorentzians centred on the resonance fields H_l.
-    h_res = np.asarray(par["H_QTM"], dtype=float)[:, None]               # (N_res, 1)
-    w_res = np.asarray(par["w_QTM"], dtype=float)[:, None]               # (N_res, 1)
-    qtm = (w_res / par["tau_QTM"]
-           / (1 + par["B_2"] * (local_field[None, :] - h_res) ** 2)).sum(axis=0)  # (N_or,)
+    # Field that brings the doublet through a tunnelling resonance.
+    if par["qtm_field"] == "local":
+        b_qtm = local_field                                               # (N_or, 1)
+    elif par["qtm_field"] == "axial":
+        b_qtm = local_field * g_eff / par["g_z"]                          # field component along the easy axis
+    else:
+        raise ValueError("qtm_field must be 'local' or 'axial'")
+    lorentz = 1 / par["tau_QTM"] / (1 + par["B_2"] * (b_qtm - h_res) ** 2)    # (N_or, N_res)
+    if par["qtm_mode"] == "split":
+        qtm = lorentz                                                     # each population has its own resonance
+    elif par["qtm_mode"] == "sum":
+        qtm = (w_res * lorentz).sum(axis=1, keepdims=True)                # every molecule feels all resonances
+    else:
+        raise ValueError("qtm_mode must be 'split' or 'sum'")
 
     # Direct process; it vanishes at zero splitting.
-    direct = np.zeros_like(splitting)                                     # (N_or,)
+    splitting = g_eff * par["mu_B"] * np.abs(local_field)                 # (N_or, 1), K
+    direct = np.zeros_like(splitting)
     nonzero = splitting > 0
     de = splitting[nonzero]
     if par["direct_law"] == "thesis":
@@ -165,9 +197,9 @@ def flip_probabilities(rate, splitting, temperature, time_step):
 
     Parameters
     ----------
-    rate : ndarray, shape (N_or,)
+    rate : ndarray, shape (N_or, N_pop)
         Relaxation rate 1/tau, s^-1.
-    splitting : ndarray, shape (N_or,)
+    splitting : ndarray, shape (N_or, 1)
         Zeeman splitting dE, K.
     temperature : float
         Temperature, K.
@@ -176,7 +208,7 @@ def flip_probabilities(rate, splitting, temperature, time_step):
 
     Returns
     -------
-    p_to_lower, p_to_upper : ndarray, shape (N_or,)
+    p_to_lower, p_to_upper : ndarray, shape (N_or, N_pop)
         Probability that a spin in the upper state goes down, and that a spin
         in the lower state goes up, during one step.
     """
@@ -189,14 +221,14 @@ def flip_probabilities(rate, splitting, temperature, time_step):
 # ---------------------------------------------------------------------------
 # Simulation
 # ---------------------------------------------------------------------------
-def simulate(temperature, field, time_step, starting_fraction_up, cfg, par, rng):
+def simulate(temperature, field, time_steps, starting_fraction_up, cfg, par, rng):
     """Run the stochastic simulation for one temperature.
 
     Spin "up" is the state favoured by a positive local field. The local field
     of each orientation is B_loc = B - b_int * m, where m is the reduced
-    magnetisation (n_up - n_down) / N of the same orientation
-    (mean_field = "orientation") or of the whole powder (mean_field = "sample")
-    at the previous step.
+    magnetisation (n_up - n_down) / N at the previous step, either of the
+    molecule's own orientation (mean_field = "orientation") or of the whole
+    powder (mean_field = "sample").
 
     Parameters
     ----------
@@ -204,8 +236,8 @@ def simulate(temperature, field, time_step, starting_fraction_up, cfg, par, rng)
         Temperature, K.
     field : ndarray, shape (N_t,)
         Applied field at each step, T.
-    time_step : float
-        Duration of a step, s.
+    time_steps : ndarray, shape (N_t,)
+        Duration of each step, s.
     starting_fraction_up : float
         Fraction of molecules up at the start, between 0 and 1.
     cfg : dict
@@ -220,45 +252,59 @@ def simulate(temperature, field, time_step, starting_fraction_up, cfg, par, rng)
     ndarray, shape (N_t,)
         Reduced magnetisation M/M_sat of the powder after each step.
     """
-    g_eff, weights = load_orientations(cfg, par)                           # (N_or,), (N_or,)
-    n_or = len(g_eff)
-    n_per = int(round(cfg["number_of_molecules"] / n_or)) + 1                # molecules per orientation
+    g_or, w_or = load_orientations(cfg, par)                                  # (N_or,), (N_or,)
+    h_res, w_res = tunnelling_resonances(par)                                 # (N_res,), (N_res,)
+    if par["qtm_mode"] == "sum":
+        w_pop = np.array([1.0])                                               # one population per orientation
+    else:
+        w_pop = w_res / w_res.sum()                                           # one population per resonance
+    g_eff, h_res, w_res = g_or[:, None], h_res[None, :], w_res[None, :]       # (N_or,1), (1,N_res), (1,N_res)
 
-    # Contribution of each orientation to the measured magnetisation.
-    readout = weights * g_eff if par["project_moments"] else weights.copy()  # (N_or,)
+    # Every population has the same number of molecules; the weights enter
+    # through the averages below.
+    n_per = int(round(cfg["number_of_molecules"] / (len(g_or) * len(w_pop)))) + 1
+
+    # Contribution of each population to the measured magnetisation.
+    readout = w_or[:, None] * w_pop[None, :]                                  # (N_or, N_pop)
+    if par["project_moments"]:
+        readout = readout * g_eff
     readout = readout / readout.sum()
+    per_orientation = readout / readout.sum(axis=1, keepdims=True)            # weights within an orientation
 
-    n_up = np.full(n_or, int(round(starting_fraction_up * n_per)))           # (N_or,)
-    magnetisation = np.empty(len(field))                                    # (N_t,)
+    n_up = np.full(readout.shape, int(round(starting_fraction_up * n_per)))  # (N_or, N_pop)
+    magnetisation = np.empty(len(field))                                      # (N_t,)
 
-    for step, applied in enumerate(field):
-        m_or = (2 * n_up - n_per) / n_per                                     # (N_or,)
+    for step, (applied, dt) in enumerate(zip(field, time_steps)):
+        m_pop = (2 * n_up - n_per) / n_per                                     # (N_or, N_pop)
         if par["mean_field"] == "orientation":
-            shift = m_or
+            shift = (per_orientation * m_pop).sum(axis=1, keepdims=True)       # (N_or, 1)
         elif par["mean_field"] == "sample":
-            shift = np.full(n_or, readout @ m_or)
+            shift = np.full((len(g_or), 1), (readout * m_pop).sum())
         else:
             raise ValueError("mean_field must be 'orientation' or 'sample'")
-        local_field = applied - par["b_int"] * shift                          # (N_or,)
+        local_field = applied - par["b_int"] * shift                           # (N_or, 1)
 
-        splitting = zeeman_splitting(g_eff, local_field, par)                 # (N_or,)
-        rate = relaxation_rate(temperature, local_field, splitting, par)      # (N_or,)
-        p_lower, p_upper = flip_probabilities(rate, splitting, temperature, time_step)
+        splitting = g_eff * par["mu_B"] * np.abs(local_field)                  # (N_or, 1), K
+        rate = relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par)
+        p_lower, p_upper = flip_probabilities(rate, splitting, temperature, dt)
 
         # Up is the lower state when B_loc >= 0 (same convention as v1.0).
-        up_is_lower = local_field >= 0
-        p_up_to_down = np.where(up_is_lower, p_upper, p_lower)                # (N_or,)
-        p_down_to_up = np.where(up_is_lower, p_lower, p_upper)                # (N_or,)
+        up_is_lower = local_field >= 0                                         # (N_or, 1)
+        p_up_to_down = np.where(up_is_lower, p_upper, p_lower)                 # (N_or, N_pop)
+        p_down_to_up = np.where(up_is_lower, p_lower, p_upper)
 
         n_up = (n_up - rng.binomial(n_up, p_up_to_down)
                 + rng.binomial(n_per - n_up, p_down_to_up))
-        magnetisation[step] = readout @ ((2 * n_up - n_per) / n_per)
+        magnetisation[step] = (readout * (2 * n_up - n_per)).sum() / n_per
 
     return magnetisation
 
 
 def hysteresis_loop(temperature, cfg, par, rng):
     """Simulate one hysteresis loop.
+
+    The field is held at +B_max for ``hold_time`` to reach equilibrium, then
+    swept to -B_max and back to +B_max at ``sweep_rate``.
 
     Parameters
     ----------
@@ -276,14 +322,26 @@ def hysteresis_loop(temperature, cfg, par, rng):
     magnetisation : ndarray, shape (N_loop,)
         Reduced magnetisation M/M_sat.
     """
-    field, first = field_sweep(cfg)
-    time_step = cfg["field_step"] / cfg["sweep_rate"]
-    m = simulate(temperature, field, time_step, cfg["starting_fraction_up"], cfg, par, rng)
-    return field[first:], m[first:]
+    b_max = cfg["maximum_field"]
+    loop = np.concatenate([sweep_segment(b_max, -b_max, cfg),
+                           sweep_segment(-b_max, b_max, cfg)])                 # (N_loop,)
+    loop_dt = np.abs(np.diff(loop, prepend=b_max)) / cfg["sweep_rate"]        # (N_loop,)
+    n_hold = max(1, int(round(cfg["hold_time"] / (cfg["field_step"] / cfg["sweep_rate"]))))
+    hold = np.full(n_hold, b_max)
+    hold_dt = np.full(n_hold, cfg["hold_time"] / n_hold)
+
+    m = simulate(temperature, np.concatenate([hold, loop]), np.concatenate([hold_dt, loop_dt]),
+                 cfg["starting_fraction_up"], cfg, par, rng)
+    return loop, m[n_hold:]
 
 
 def magnetisation_decay(temperature, cfg, par, rng):
     """Simulate the relaxation of the magnetisation in a fixed field.
+
+    With ``decay_start = "polarised"`` all molecules start up at t = 0. With
+    ``decay_start = "after_sweep"`` the sample is first held at +B_max and
+    then swept to ``decay_field`` at ``decay_sweep_rate``, as in a
+    measurement; t = 0 is the moment the field reaches ``decay_field``.
 
     Parameters
     ----------
@@ -302,11 +360,25 @@ def magnetisation_decay(temperature, cfg, par, rng):
         Reduced magnetisation M/M_sat.
     """
     n_steps = int(round(cfg["decay_time"] / cfg["decay_time_step"]))
-    time = cfg["decay_time_step"] * np.arange(1, n_steps + 1)               # (N_t,)
-    field = np.full(n_steps, float(cfg["decay_field"]))                      # (N_t,)
-    m = simulate(temperature, field, cfg["decay_time_step"],
-                 cfg["decay_fraction_up"], cfg, par, rng)
-    return time, m
+    time = cfg["decay_time_step"] * np.arange(1, n_steps + 1)                 # (N_t,)
+    field = np.full(n_steps, float(cfg["decay_field"]))                        # (N_t,)
+    dt = np.full(n_steps, float(cfg["decay_time_step"]))                       # (N_t,)
+
+    if cfg["decay_start"] == "polarised":
+        m = simulate(temperature, field, dt, cfg["decay_fraction_up"], cfg, par, rng)
+        return time, m
+    if cfg["decay_start"] != "after_sweep":
+        raise ValueError("decay_start must be 'polarised' or 'after_sweep'")
+
+    b_max = cfg["maximum_field"]
+    ramp = sweep_segment(b_max, cfg["decay_field"], cfg)                       # (N_ramp,)
+    ramp_dt = np.abs(np.diff(ramp, prepend=b_max)) / cfg["decay_sweep_rate"]
+    n_hold = max(1, int(round(cfg["hold_time"] / (cfg["field_step"] / cfg["decay_sweep_rate"]))))
+    pre_field = np.concatenate([np.full(n_hold, b_max), ramp])
+    pre_dt = np.concatenate([np.full(n_hold, cfg["hold_time"] / n_hold), ramp_dt])
+    m = simulate(temperature, np.concatenate([pre_field, field]), np.concatenate([pre_dt, dt]),
+                 cfg["starting_fraction_up"], cfg, par, rng)
+    return np.concatenate([[0.0], time]), m[len(pre_field) - 1:]
 
 
 # ---------------------------------------------------------------------------
@@ -332,8 +404,8 @@ def coercivity_and_remanence(field, magnetisation):
     remanence : float
         M/M_sat at B = 0 on the descending branch.
     """
-    half = len(field) // 2
-    b, m = field[:half], magnetisation[:half]                               # (N_loop/2,), decreasing field
+    half = int(np.argmin(field)) + 1
+    b, m = field[:half], magnetisation[:half]                               # decreasing field
     remanence = float(np.interp(0.0, b[::-1], m[::-1]))
     negative = np.nonzero(m <= 0)[0]
     if len(negative) == 0 or negative[0] == 0:

@@ -39,18 +39,23 @@ def user_configurations():
         # Hysteresis loop (mode = "hysteresis")
         # ----------------------------------------------------------------
         "sweep_rate": 35e-4,           # field sweep rate, T/s (35 Oe/s)
-        "field_step": 0.01,            # field change per time step, T (time step = field_step / sweep_rate)
+        "field_step": 0.01,            # field change per time step, T (time step = field step / sweep_rate)
+        "fine_field_step": 0.001,      # field step for |B| < fine_field_window, where the tunnelling resonances are, T
+        "fine_field_window": 0.1,      # T
         "maximum_field": 5.0,          # the loop goes +B_max -> -B_max -> +B_max, T
-        "hold_steps": 500,             # steps at +B_max before the loop, to reach equilibrium
+        "hold_time": 1430.0,           # time at +B_max before the loop, to reach equilibrium, s
         "starting_fraction_up": 0.5,   # fraction of molecules up at the start (0.5 = unmagnetised)
 
         # ----------------------------------------------------------------
         # Magnetisation decay (mode = "decay")
         # ----------------------------------------------------------------
-        "decay_time": 7200.0,          # duration of the decay, s
+        "decay_time": 5000.0,          # duration of the decay, s
         "decay_time_step": 2.0,        # time step, s
         "decay_field": 0.0,            # applied field during the decay, T
-        "decay_fraction_up": 1.0,      # fraction of molecules up at t = 0 (1 = fully magnetised)
+        "decay_start": "after_sweep",  # "after_sweep": hold at +B_max, sweep to decay_field, then decay (as measured)
+                                       # "polarised": all molecules up at t = 0 (MATLAB v1.0)
+        "decay_sweep_rate": 35e-4,     # sweep rate from +B_max to decay_field, T/s
+        "decay_fraction_up": 1.0,      # fraction of molecules up at t = 0 for decay_start = "polarised"
 
         # ----------------------------------------------------------------
         # Numerics and output
@@ -86,11 +91,18 @@ def physical_parameters():
         "C": 2.9e-8,                   # prefactor, s^-1 K^-n
         "n": 3.3,                      # exponent
 
-        # Quantum tunnelling (sum of Lorentzians)
+        # Quantum tunnelling (Lorentzians centred on the resonance fields)
         "tau_QTM": 100.0,              # tunnelling time at the centre of each resonance, s
         "B_2": 500.0,                  # width parameter of each Lorentzian, T^-2
-        "H_QTM": [0.0],                # resonance fields, T (list, length N_res)
-        "w_QTM": [1.0],                # weight of each resonance (list, length N_res)
+        "H_QTM": [0.0],                # resonance fields, T (list, length N_res), or "hyperfine"
+        "w_QTM": [1.0],                # weight of each resonance (list, length N_res); ignored for "hyperfine"
+        "hyperfine": {"161Dy": (-1142.0, 0.189),   # (A_z in MHz, natural abundance), Hu et al. 2023
+                      "163Dy": (1600.0, 0.249)},
+        "qtm_mode": "sum",             # "sum": every molecule feels all the Lorentzians (Hu et al. 2023)
+                                       # "split": molecules are split by resonance (nuclear spin state);
+                                       #          each one tunnels only at its own resonance
+        "qtm_field": "local",          # "local": resonance condition on B_loc (v1.0)
+                                       # "axial": on the component along the easy axis, B_loc * g_eff / g_z
 
         # Direct process
         "direct_law": "thesis",        # "thesis": A dE^p coth(dE/2T)
@@ -104,6 +116,7 @@ def physical_parameters():
                                        # "sample": m of the whole powder
 
         # g factors and read-out
+        "g_z": 14.1,                   # g along the easy axis (EPR)
         "g_single": 6.63,              # g_eff for orientations = "single" (mean of g_x, g_y, g_z)
         "project_moments": False,      # True: each orientation contributes to M in proportion to g_eff
     }
