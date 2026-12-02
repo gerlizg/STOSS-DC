@@ -32,8 +32,11 @@ def user_configurations():
         # Sample
         # ----------------------------------------------------------------
         "number_of_molecules": 2e7,    # total number of molecules, shared among the orientations
-        "orientations": "powder",      # "powder": 248 orientations of data/ (weights and g_eff)
+        "orientations": "powder248",   # "powder248": 248 orientations of data/ (weights and g_eff), v1.0
+                                       # "bazant_oh": 21 directions of Bazant and Oh (1986), as in DAISY
+                                       # "fibonacci": fibonacci_points directions of a Fibonacci lattice
                                        # "single": one orientation with g_eff = g_single
+        "fibonacci_points": 100,       # directions for orientations = "fibonacci"
 
         # ----------------------------------------------------------------
         # Hysteresis loop (mode = "hysteresis")
@@ -118,7 +121,9 @@ def physical_parameters():
                                        # "sample": m of the whole powder
 
         # g factors and read-out
-        "g_z": 14.1,                   # g along the easy axis (EPR)
+        "g_x": 1.8,                    # principal g values of the ground doublet (EPR, Hu et al. 2023)
+        "g_y": 4.0,
+        "g_z": 14.1,
         "g_single": 6.63,              # g_eff for orientations = "single" (mean of g_x, g_y, g_z)
         "project_moments": False,      # True: each orientation contributes to M in proportion to g_eff
     }

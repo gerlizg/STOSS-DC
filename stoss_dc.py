@@ -29,15 +29,75 @@ MHZ_TO_K = 4.799243e-5          # h * 1 MHz / k_B, K
 # ---------------------------------------------------------------------------
 # Inputs
 # ---------------------------------------------------------------------------
+# Bazant and Oh (1986), 21 directions on a hemisphere: n_x, n_y, n_z, weight
+# (the same set as DAISY; row 18 has n_z = +0.467 as in their Table 4).
+BAZANT_OH = np.array([
+    (0.187592474085, 0, 0.982246946376861, 0.0396825396826),
+    (0.794654472292, -0.525731112119, 0.303530999102962, 0.0396825396826),
+    (0.794654472292, 0.525731112119, 0.303530999102962, 0.0396825396826),
+    (0.187592474085, -0.850650808352, -0.491123473188523, 0.0396825396826),
+    (0.794654472292, 0, -0.60706199820638, 0.0396825396826),
+    (0.187592474085, 0.850650808352, -0.491123473188523, 0.0396825396826),
+    (0.57735026919, -0.309016994375, 0.755761314075863, 0.0507936507936),
+    (0.57735026919, 0.309016994375, 0.755761314075863, 0.0507936507936),
+    (0.934172358963, 0, 0.356822089772346, 0.0507936507936),
+    (0.57735026919, -0.809016994375, -0.110264089705923, 0.0507936507936),
+    (0.934172358963, -0.309016994375, -0.178411044884965, 0.0507936507936),
+    (0.934172358963, 0.309016994375, -0.178411044884965, 0.0507936507936),
+    (0.57735026919, 0.809016994375, -0.110264089705923, 0.0507936507936),
+    (0.57735026919, -0.5, -0.645497224367568, 0.0507936507936),
+    (0.57735026919, 0.5, -0.645497224367568, 0.0507936507936),
+    (0.356822089773, -0.809016994375, 0.467086179481335, 0.0507936507936),
+    (0.356822089773, 0, -0.93417235896275, 0.0507936507936),
+    (0.356822089773, 0.809016994375, 0.467086179481335, 0.0507936507936),
+    (0, -0.5, 0.866025403784439, 0.0507936507936),
+    (0, -0.5, -0.866025403784439, 0.0507936507936),
+    (0, 1, 0, 0.0507936507936),
+])
+
+
+def fibonacci_hemisphere(n_points):
+    """Return N directions on a hemisphere with equal areas (Fibonacci lattice).
+
+    z_i = (i + 1/2) / N and consecutive points are turned by the golden angle.
+
+    Parameters
+    ----------
+    n_points : int
+        Number of directions.
+
+    Returns
+    -------
+    ndarray, shape (N, 4)
+        n_x, n_y, n_z and weight 1/N of each direction.
+    """
+    i = np.arange(n_points) + 0.5
+    z = i / n_points
+    r = np.sqrt(1 - z ** 2)
+    phi = i * np.pi * (3 - np.sqrt(5))
+    return np.column_stack([r * np.cos(phi), r * np.sin(phi), z, np.full(n_points, 1.0 / n_points)])
+
+
 def load_orientations(cfg, par):
     """Return the orientations of the powder and their weights.
+
+    Options (cfg["orientations"]):
+
+    * "powder248": the 248 orientations of data/ (weights and g_eff), as in
+      v1.0 ("powder" is accepted as the same);
+    * "bazant_oh": 21 directions of Bazant and Oh (1986), as in DAISY;
+    * "fibonacci": cfg["fibonacci_points"] directions of a Fibonacci lattice;
+    * "single": one orientation with g_eff = par["g_single"].
+
+    For "bazant_oh" and "fibonacci", g_eff = sqrt(sum_k g_k^2 n_k^2) with the
+    principal values g_x, g_y, g_z of par.
 
     Parameters
     ----------
     cfg : dict
-        Run settings (uses ``orientations``).
+        Run settings (orientations, fibonacci_points).
     par : dict
-        Physical parameters (uses ``g_single``).
+        Physical parameters (g_x, g_y, g_z, g_single).
 
     Returns
     -------
@@ -47,10 +107,16 @@ def load_orientations(cfg, par):
     weights : ndarray, shape (N_or,)
         Weight of each orientation in the powder average (sums to 1).
     """
-    if cfg["orientations"] == "single":
+    kind = cfg["orientations"]
+    if kind == "single":
         return np.array([par["g_single"]]), np.array([1.0])
-    if cfg["orientations"] != "powder":
-        raise ValueError("orientations must be 'powder' or 'single'")
+    if kind in ("bazant_oh", "fibonacci"):
+        table = BAZANT_OH if kind == "bazant_oh" else fibonacci_hemisphere(int(cfg["fibonacci_points"]))
+        n, weights = table[:, :3], table[:, 3]                             # (N_or, 3), (N_or,)
+        g = np.array([par["g_x"], par["g_y"], par["g_z"]])
+        return np.sqrt(((g * n) ** 2).sum(axis=1)), weights / weights.sum()
+    if kind not in ("powder248", "powder"):
+        raise ValueError("orientations must be 'powder248', 'bazant_oh', 'fibonacci' or 'single'")
 
     # peso.txt: lines "peso(i)=value"; total_gap.txt: 2 g_eff per line
     # (the first line is a 0 placeholder).
