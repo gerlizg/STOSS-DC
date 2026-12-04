@@ -24,9 +24,9 @@ def user_configurations():
         # What to simulate
         # ----------------------------------------------------------------
         "mode": "hysteresis",          # "hysteresis" (field sweep) or "decay" (relaxation in a fixed field)
-        "temperatures": [2, 25],       # temperatures, K (list, length N_T)
-        # Temperatures of the measured loops in Hu et al., Chem 9, 3613 (2023):
-        # "temperatures": [1.9, 5, 9, 13, 17, 21, 25, 29],
+        "temperatures": [2, 10, 30],   # temperatures, K (list, length N_T)
+        # Temperatures of the loops used to fit the parameters (35 Oe/s):
+        # "temperatures": [2, 5, 10, 15, 20, 30, 40],
 
         # ----------------------------------------------------------------
         # Sample
@@ -35,8 +35,9 @@ def user_configurations():
                                        # "bulk": fractions of up spins, no noise (N -> infinity)
         "number_of_molecules": 2e7,    # total number of molecules, shared among the orientations
                                        # (not used by the bulk description)
-        "orientations": "powder248",   # "powder248": 248 orientations of data/ (weights and g_eff), v1.0
-                                       # "bazant_oh": 21 directions of Bazant and Oh (1986), as in DAISY
+        "orientations": "bazant_oh",   # "bazant_oh": 21 directions of Bazant and Oh (1986), as in DAISY
+                                       #              (used to fit the parameters below)
+                                       # "powder248": 248 orientations of data/ (weights and g_eff), v1.0
                                        # "fibonacci": fibonacci_points directions of a Fibonacci lattice
                                        # "single": one orientation with g_eff = g_single
         "fibonacci_points": 100,       # directions for orientations = "fibonacci"
@@ -76,6 +77,12 @@ def user_configurations():
 def physical_parameters():
     """Return the parameters of the relaxation model of Dy@C81N.
 
+    A, tau_QTM, B_2 and b_int were fitted (bulk description, 21 Bazant-Oh
+    directions) to the hysteresis loops (2-40 K, 35 Oe/s) and zero-field
+    decays (2-30 K) of Dy@C81N, together with the other settings below; see
+    NEWS.md. C and n are those of Hu et al. 2023. With other settings the
+    fitted values are not valid.
+
     The relaxation rate of a molecule with local field B_loc is
 
         1/tau = C T^n
@@ -98,15 +105,15 @@ def physical_parameters():
         "n": 3.3,                      # exponent
 
         # Quantum tunnelling (Lorentzians centred on the resonance fields)
-        "tau_QTM": 100.0,              # tunnelling time at the centre of each resonance, s
-        "B_2": 500.0,                  # width parameter of each Lorentzian, T^-2
-        "H_QTM": [0.0],                # resonance fields, T (list, length N_res), or "hyperfine"
+        "tau_QTM": 290.0,              # tunnelling time at the centre of each resonance, s (fitted; v1.0: 100)
+        "B_2": 6.63e4,                 # width parameter of each Lorentzian, T^-2 (fitted; v1.0: 500)
+        "H_QTM": "hyperfine",          # resonance fields, T (list, length N_res), or "hyperfine" (v1.0: [0.0])
         "w_QTM": [1.0],                # weight of each resonance (list, length N_res); ignored for "hyperfine"
         "hyperfine": {"161Dy": (-1142.0, 0.189),   # (A_z in MHz, natural abundance), Hu et al. 2023
                       "163Dy": (1600.0, 0.249)},
-        "qtm_mode": "sum",             # "sum": every molecule feels all the Lorentzians (Hu et al. 2023)
-                                       # "split": molecules are split by resonance (nuclear spin state);
+        "qtm_mode": "split",           # "split": molecules are split by resonance (nuclear spin state);
                                        #          each one tunnels only at its own resonance
+                                       # "sum": every molecule feels all the Lorentzians (Hu et al. 2023)
         "qtm_step_average": True,      # True: average the tunnelling rate over each step while the field sweeps
                                        # (needed for resonances narrower than a field step); False: v1.0
         "qtm_field": "local",          # "local": resonance condition on B_loc (v1.0)
@@ -116,7 +123,7 @@ def physical_parameters():
         "direct_law": "thesis",        # "thesis": A dE^p coth(dE/2T)
                                        # "v1": A dE^2 coth(dE/T), the form of the MATLAB v1.0 code
         "p": 5,                        # 5 for a Kramers doublet (Dy3+), 3 for a non-Kramers doublet
-        "A": 2.4e-7,                   # prefactor, s^-1 K^-p (provisional, see NEWS.md)
+        "A": 7.39,                     # prefactor, s^-1 K^-p (fitted)
         "A_hf": None,                  # None: the same direct process for every molecule. A number:
                                        # prefactor (s^-1 K^-p_hf) for the molecules with a nuclear spin
                                        # (161Dy, 163Dy), whose electron + nuclear spin is not a Kramers
@@ -124,14 +131,16 @@ def physical_parameters():
         "p_hf": 3,                     # exponent for those molecules (3: B^2 T at low field)
 
         # Mean field of the neighbours
-        "b_int": 0.25,                 # field shift for a fully magnetised sample, T
-        "mean_field": "orientation",   # "orientation": m of the molecule's own orientation (v1.0)
-                                       # "sample": m of the whole powder
+        "b_int": 0.252,                # field shift for a fully magnetised sample, T (fitted, but poorly
+                                       # constrained: b_int = 0.005 T fits almost as well)
+        "mean_field": "sample",        # "sample": m of the whole powder
+                                       # "orientation": m of the molecule's own orientation (v1.0)
 
         # g factors and read-out
         "g_x": 1.8,                    # principal g values of the ground doublet (EPR, Hu et al. 2023)
         "g_y": 4.0,
         "g_z": 14.1,
         "g_single": 6.63,              # g_eff for orientations = "single" (mean of g_x, g_y, g_z)
-        "project_moments": False,      # True: each orientation contributes to M in proportion to g_eff
+        "project_moments": True,       # True: each orientation contributes to M in proportion to g_eff
+                                       # (its moment along the field); False: v1.0
     }
