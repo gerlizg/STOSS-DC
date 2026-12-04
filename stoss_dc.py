@@ -227,12 +227,13 @@ def lorentzian_average(x_start, x_end, b_2):
     return np.where(moving, swept, 1 / (1 + b_2 * x_end ** 2))
 
 
-def relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par, previous_field=None):
+def relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par, previous_field=None,
+                    zeeman_field=None):
     """Return the relaxation rate 1/tau = Raman + QTM + direct of each population.
 
     The tunnelling term is averaged over the step, while the local field goes
     linearly from ``previous_field`` to ``local_field``; the Raman and direct
-    terms are evaluated at ``local_field``.
+    terms are evaluated at ``zeeman_field`` (by default ``local_field``).
 
     Parameters
     ----------
@@ -250,6 +251,9 @@ def relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par, previous
         Physical parameters.
     previous_field : ndarray, shape (N_or, 1), or None
         Local field at the start of the step, T (None: same as local_field).
+    zeeman_field : ndarray, shape (N_or, 1), or None
+        Field at which the direct process is evaluated, T (None: local_field;
+        see ``step_field`` in ``simulate``).
 
     Returns
     -------
@@ -277,7 +281,9 @@ def relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par, previous
         raise ValueError("qtm_mode must be 'split' or 'sum'")
 
     # Direct process; it vanishes at zero splitting.
-    splitting = g_eff * par["mu_B"] * np.abs(local_field)                 # (N_or, 1), K
+    if zeeman_field is None:
+        zeeman_field = local_field
+    splitting = g_eff * par["mu_B"] * np.abs(zeeman_field)                # (N_or, 1), K
     if par["direct_law"] == "thesis":
         direct = direct_rate(splitting, temperature, par["A"], par["p"])
     elif par["direct_law"] == "v1":
@@ -438,13 +444,24 @@ def simulate(temperature, field, time_steps, starting_fraction_up, cfg, par, rng
         # Local field at the start of the step: previous applied field, same shift.
         start_field = (field[step - 1] if step > 0 else applied) - par["b_int"] * shift
 
-        splitting = g_eff * par["mu_B"] * np.abs(local_field)                  # (N_or, 1), K
+        # Field for the Zeeman splitting, the direct process and the Boltzmann
+        # factor: at the end of the step (v1.0) or at its middle (midpoint
+        # rule, which also gets the sign right in a step that crosses zero).
+        step_field = par.get("step_field", "end")
+        if step_field == "middle":
+            zeeman_field = (start_field + local_field) / 2                     # (N_or, 1)
+        elif step_field == "end":
+            zeeman_field = local_field
+        else:
+            raise ValueError("step_field must be 'end' or 'middle'")
+
+        splitting = g_eff * par["mu_B"] * np.abs(zeeman_field)                 # (N_or, 1), K
         rate = relaxation_rate(temperature, local_field, g_eff, h_res, w_res, par,
-                               start_field if par["qtm_step_average"] else None)
+                               start_field if par["qtm_step_average"] else None, zeeman_field)
         p_lower, p_upper = flip_probabilities(rate, splitting, temperature, dt)
 
-        # Up is the lower state when B_loc >= 0 (same convention as v1.0).
-        up_is_lower = local_field >= 0                                         # (N_or, 1)
+        # Up is the lower state when the field is >= 0 (same convention as v1.0).
+        up_is_lower = zeeman_field >= 0                                        # (N_or, 1)
         p_up_to_down = np.where(up_is_lower, p_upper, p_lower)                 # (N_or, N_pop)
         p_down_to_up = np.where(up_is_lower, p_lower, p_upper)
 

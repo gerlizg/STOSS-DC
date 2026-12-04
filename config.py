@@ -105,8 +105,8 @@ def physical_parameters():
         "n": 3.3,                      # exponent
 
         # Quantum tunnelling (Lorentzians centred on the resonance fields)
-        "tau_QTM": 290.0,              # tunnelling time at the centre of each resonance, s (fitted; v1.0: 100)
-        "B_2": 6.63e4,                 # width parameter of each Lorentzian, T^-2 (fitted; v1.0: 500)
+        "tau_QTM": 279.0,              # tunnelling time at the centre of each resonance, s (fitted; v1.0: 100)
+        "B_2": 7.41e4,                 # width parameter of each Lorentzian, T^-2 (fitted; v1.0: 500)
         "H_QTM": "hyperfine",          # resonance fields, T (list, length N_res), or "hyperfine" (v1.0: [0.0])
         "w_QTM": [1.0],                # weight of each resonance (list, length N_res); ignored for "hyperfine"
         "hyperfine": {"161Dy": (-1142.0, 0.189),   # (A_z in MHz, natural abundance), Hu et al. 2023
@@ -116,14 +116,17 @@ def physical_parameters():
                                        # "sum": every molecule feels all the Lorentzians (Hu et al. 2023)
         "qtm_step_average": True,      # True: average the tunnelling rate over each step while the field sweeps
                                        # (needed for resonances narrower than a field step); False: v1.0
-        "qtm_field": "local",          # "local": resonance condition on B_loc (v1.0)
-                                       # "axial": on the component along the easy axis, B_loc * g_eff / g_z
+        "step_field": "middle",        # field of each step for the Zeeman splitting, the direct process and
+                                       # the Boltzmann factor: "middle" (midpoint rule) or "end" (v1.0)
+        "qtm_field": "axial",          # "axial": resonance condition on the component along the easy axis,
+                                       #          B_loc * g_eff / g_z (depends on the orientation)
+                                       # "local": on B_loc for every orientation (v1.0)
 
         # Direct process
         "direct_law": "thesis",        # "thesis": A dE^p coth(dE/2T)
                                        # "v1": A dE^2 coth(dE/T), the form of the MATLAB v1.0 code
         "p": 5,                        # 5 for a Kramers doublet (Dy3+), 3 for a non-Kramers doublet
-        "A": 7.39,                     # prefactor, s^-1 K^-p (fitted)
+        "A": 7.19,                     # prefactor, s^-1 K^-p (fitted)
         "A_hf": None,                  # None: the same direct process for every molecule. A number:
                                        # prefactor (s^-1 K^-p_hf) for the molecules with a nuclear spin
                                        # (161Dy, 163Dy), whose electron + nuclear spin is not a Kramers
@@ -131,8 +134,7 @@ def physical_parameters():
         "p_hf": 3,                     # exponent for those molecules (3: B^2 T at low field)
 
         # Mean field of the neighbours
-        "b_int": 0.252,                # field shift for a fully magnetised sample, T (fitted, but poorly
-                                       # constrained: b_int = 0.005 T fits almost as well)
+        "b_int": 0.220,                # field shift for a fully magnetised sample, T (fitted)
         "mean_field": "sample",        # "sample": m of the whole powder
                                        # "orientation": m of the molecule's own orientation (v1.0)
 
