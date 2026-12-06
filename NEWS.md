@@ -1,5 +1,11 @@
 # News
 
+## Unreleased
+
+* README: b_int depends on the unknown rate of the field ramp before the
+  decays; refits with 100 and 300 Oe/s give 0.188 and 0.157 T, with the same
+  misfit and almost the same A, τ_QTM and B₂ as the default (35 Oe/s).
+
 ## STOSS-DC 2.0.0
 
 STOSS-DC is now written in Python. The MATLAB code used for Hu et al., Chem

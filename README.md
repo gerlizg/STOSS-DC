@@ -131,6 +131,20 @@ log scale), the RMS difference of the loops, and the times at which each decay
 falls to 50 %, 25 % and 10 % of its starting value (on a log scale). The
 values only hold together with those settings.
 
+b_int also depends on how the decays start. In the measurements the field was
+brought from 5 T to zero "as fast as possible" before each decay, at a rate
+that was not recorded, and the default `decay_sweep_rate` assumes 35 Oe/s.
+Refitting with faster ramps gives the same misfit and almost the same A, τ_QTM
+and B₂, but a smaller b_int:
+
+| Ramp before the decays | A (s⁻¹ K⁻⁵) | τ_QTM (s) | B₂ (T⁻²) | b_int (T) |
+|---|---|---|---|---|
+| 35 Oe/s (default) | 7.19 | 279 | 7.41·10⁴ | 0.220 |
+| 100 Oe/s | 7.37 | 277 | 7.46·10⁴ | 0.188 |
+| 300 Oe/s | 7.47 | 275 | 7.42·10⁴ | 0.157 |
+
+So b_int is only known to lie between about 0.16 and 0.22 T.
+
 The decays are reproduced well, but the loops at low temperature are not:
 
 | T (K) | 2 | 5 | 10 | 15 | 20 | 30 | 40 |
